@@ -1,0 +1,526 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PyTransitions State Machine Builder</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+<body class="bg-gray-50">
+    <div id="root"></div>
+    
+    <script type="text/babel">
+        const { useState, useRef, useEffect } = React;
+
+        function StateMachineBuilder() {
+            const [states, setStates] = useState([
+                { id: 'asleep', name: 'asleep', x: 100, y: 100, isInitial: true },
+                { id: 'awake', name: 'awake', x: 400, y: 100, isInitial: false },
+                { id: 'hungry', name: 'hungry', x: 250, y: 300, isInitial: false }
+            ]);
+            
+            const [transitions, setTransitions] = useState([
+                { id: 't1', trigger: 'wake_up', source: 'asleep', dest: 'awake', conditions: '' },
+                { id: 't2', trigger: 'work_out', source: 'awake', dest: 'hungry', conditions: '' },
+                { id: 't3', trigger: 'eat', source: 'hungry', dest: 'asleep', conditions: '' }
+            ]);
+            
+            const [currentState, setCurrentState] = useState('asleep');
+            const [selectedState, setSelectedState] = useState(null);
+            const [selectedTransition, setSelectedTransition] = useState(null);
+            const [dragging, setDragging] = useState(null);
+            const [newStateName, setNewStateName] = useState('');
+            const [newTrigger, setNewTrigger] = useState('');
+            const [newSource, setNewSource] = useState('');
+            const [newDest, setNewDest] = useState('');
+            const [machineName, setMachineName] = useState('MyStateMachine');
+            const [modelName, setModelName] = useState('MyModel');
+            const [showCode, setShowCode] = useState(false);
+            
+            const canvasRef = useRef(null);
+            const dragOffsetRef = useRef({ x: 0, y: 0 });
+
+            const handleMouseDown = (e, state) => {
+                if (e.button !== 0) return;
+                const rect = canvasRef.current.getBoundingClientRect();
+                dragOffsetRef.current = {
+                    x: e.clientX - rect.left - state.x,
+                    y: e.clientY - rect.top - state.y
+                };
+                setDragging(state.id);
+            };
+
+            const handleMouseMove = (e) => {
+                if (!dragging) return;
+                const rect = canvasRef.current.getBoundingClientRect();
+                const newX = e.clientX - rect.left - dragOffsetRef.current.x;
+                const newY = e.clientY - rect.top - dragOffsetRef.current.y;
+                
+                setStates(states.map(s => 
+                    s.id === dragging ? { ...s, x: newX, y: newY } : s
+                ));
+            };
+
+            const handleMouseUp = () => {
+                setDragging(null);
+            };
+
+            const addState = () => {
+                if (!newStateName.trim()) return;
+                const newState = {
+                    id: newStateName.trim(),
+                    name: newStateName.trim(),
+                    x: 200 + Math.random() * 200,
+                    y: 200 + Math.random() * 100,
+                    isInitial: states.length === 0
+                };
+                setStates([...states, newState]);
+                setNewStateName('');
+            };
+
+            const deleteState = (stateId) => {
+                setStates(states.filter(s => s.id !== stateId));
+                setTransitions(transitions.filter(t => t.source !== stateId && t.dest !== stateId));
+                if (currentState === stateId) {
+                    setCurrentState(states.find(s => s.isInitial)?.id || states[0]?.id);
+                }
+                setSelectedState(null);
+            };
+
+            const setInitialState = (stateId) => {
+                setStates(states.map(s => ({ ...s, isInitial: s.id === stateId })));
+                setCurrentState(stateId);
+            };
+
+            const addTransition = () => {
+                if (!newTrigger.trim() || !newSource || !newDest) return;
+                const newTransition = {
+                    id: `t${Date.now()}`,
+                    trigger: newTrigger.trim(),
+                    source: newSource,
+                    dest: newDest,
+                    conditions: ''
+                };
+                setTransitions([...transitions, newTransition]);
+                setNewTrigger('');
+                setNewSource('');
+                setNewDest('');
+            };
+
+            const deleteTransition = (transitionId) => {
+                setTransitions(transitions.filter(t => t.id !== transitionId));
+                setSelectedTransition(null);
+            };
+
+            const triggerTransition = (trigger) => {
+                const validTransitions = transitions.filter(
+                    t => t.source === currentState && t.trigger === trigger
+                );
+                if (validTransitions.length > 0) {
+                    setCurrentState(validTransitions[0].dest);
+                }
+            };
+
+            const generatePythonCode = () => {
+                const statesList = states.map(s => `'${s.name}'`).join(', ');
+                const initialState = states.find(s => s.isInitial)?.name || states[0]?.name;
+                
+                const transitionsList = transitions.map(t => {
+                    const condStr = t.conditions ? `, 'conditions': '${t.conditions}'` : '';
+                    return `    {'trigger': '${t.trigger}', 'source': '${t.source}', 'dest': '${t.dest}'${condStr}}`;
+                }).join(',\n');
+
+                return `from transitions import Machine
+
+class ${modelName}(object):
+    def __init__(self):
+        # Define states
+        self.states = [${statesList}]
+        
+        # Define transitions
+        self.transitions = [
+${transitionsList}
+        ]
+        
+        # Initialize the state machine
+        self.machine = Machine(
+            model=self,
+            states=self.states,
+            transitions=self.transitions,
+            initial='${initialState}'
+        )
+    
+    # Add callback methods here
+    def on_enter_${initialState}(self):
+        print(f'Entering ${initialState}')
+
+# Create instance
+model = ${modelName}()
+
+# Trigger transitions
+${transitions.slice(0, 3).map(t => `model.${t.trigger}()  # ${t.source} -> ${t.dest}`).join('\n')}
+
+# Check current state
+print(f'Current state: {model.state}')
+`;
+            };
+
+            const drawArrow = (fromX, fromY, toX, toY, trigger, isActive) => {
+                const angle = Math.atan2(toY - fromY, toX - fromX);
+                const distance = Math.sqrt((toX - fromX) ** 2 + (toY - fromY) ** 2);
+                const arrowLength = 12;
+                const arrowWidth = 8;
+                
+                const startX = fromX + Math.cos(angle) * 40;
+                const startY = fromY + Math.sin(angle) * 40;
+                const endX = toX - Math.cos(angle) * 40;
+                const endY = toY - Math.sin(angle) * 40;
+
+                const midX = (startX + endX) / 2;
+                const midY = (startY + endY) / 2;
+
+                return (
+                    <g key={trigger + fromX + fromY}>
+                        <line
+                            x1={startX}
+                            y1={startY}
+                            x2={endX}
+                            y2={endY}
+                            stroke={isActive ? '#3b82f6' : '#6b7280'}
+                            strokeWidth={isActive ? 3 : 2}
+                            markerEnd="url(#arrowhead)"
+                        />
+                        <polygon
+                            points={`${endX},${endY} ${endX - arrowLength * Math.cos(angle - Math.PI / 6)},${endY - arrowLength * Math.sin(angle - Math.PI / 6)} ${endX - arrowLength * Math.cos(angle + Math.PI / 6)},${endY - arrowLength * Math.sin(angle + Math.PI / 6)}`}
+                            fill={isActive ? '#3b82f6' : '#6b7280'}
+                        />
+                        <text
+                            x={midX}
+                            y={midY - 10}
+                            fill="#374151"
+                            fontSize="12"
+                            fontWeight="600"
+                            textAnchor="middle"
+                            className="select-none"
+                        >
+                            {trigger}
+                        </text>
+                    </g>
+                );
+            };
+
+            const availableTriggers = [...new Set(transitions.filter(t => t.source === currentState).map(t => t.trigger))];
+
+            return (
+                <div className="min-h-screen p-6">
+                    <div className="max-w-7xl mx-auto">
+                        <div className="bg-white rounded-lg shadow-lg p-6 mb-6">
+                            <h1 className="text-3xl font-bold text-gray-900 mb-2">PyTransitions State Machine Builder</h1>
+                            <p className="text-gray-600">Visual interface for designing state machines with the pytransitions library</p>
+                        </div>
+
+                        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                            {/* Canvas */}
+                            <div className="lg:col-span-2">
+                                <div className="bg-white rounded-lg shadow-lg p-6">
+                                    <div className="flex justify-between items-center mb-4">
+                                        <h2 className="text-xl font-bold text-gray-900">State Machine Diagram</h2>
+                                        <div className="flex items-center gap-2">
+                                            <span className="text-sm text-gray-600">Current State:</span>
+                                            <span className="px-3 py-1 bg-blue-100 text-blue-800 rounded-full font-semibold">
+                                                {currentState}
+                                            </span>
+                                        </div>
+                                    </div>
+                                    
+                                    <svg
+                                        ref={canvasRef}
+                                        className="w-full border-2 border-gray-200 rounded-lg bg-gray-50 cursor-move"
+                                        style={{ height: '500px' }}
+                                        onMouseMove={handleMouseMove}
+                                        onMouseUp={handleMouseUp}
+                                        onMouseLeave={handleMouseUp}
+                                    >
+                                        <defs>
+                                            <marker
+                                                id="arrowhead"
+                                                markerWidth="10"
+                                                markerHeight="10"
+                                                refX="9"
+                                                refY="3"
+                                                orient="auto"
+                                            >
+                                                <polygon points="0 0, 10 3, 0 6" fill="#6b7280" />
+                                            </marker>
+                                        </defs>
+
+                                        {/* Draw transitions */}
+                                        {transitions.map(t => {
+                                            const fromState = states.find(s => s.id === t.source);
+                                            const toState = states.find(s => s.id === t.dest);
+                                            if (!fromState || !toState) return null;
+                                            const isActive = currentState === t.source;
+                                            return drawArrow(fromState.x, fromState.y, toState.x, toState.y, t.trigger, isActive);
+                                        })}
+
+                                        {/* Draw states */}
+                                        {states.map(state => (
+                                            <g
+                                                key={state.id}
+                                                onMouseDown={(e) => handleMouseDown(e, state)}
+                                                onClick={() => setSelectedState(state.id)}
+                                                style={{ cursor: 'pointer' }}
+                                            >
+                                                <circle
+                                                    cx={state.x}
+                                                    cy={state.y}
+                                                    r="35"
+                                                    fill={currentState === state.id ? '#3b82f6' : '#ffffff'}
+                                                    stroke={state.isInitial ? '#10b981' : '#6b7280'}
+                                                    strokeWidth={state.isInitial ? 4 : 2}
+                                                    className="transition-all"
+                                                />
+                                                {state.isInitial && (
+                                                    <circle
+                                                        cx={state.x}
+                                                        cy={state.y}
+                                                        r="40"
+                                                        fill="none"
+                                                        stroke="#10b981"
+                                                        strokeWidth={2}
+                                                        strokeDasharray="4"
+                                                    />
+                                                )}
+                                                <text
+                                                    x={state.x}
+                                                    y={state.y + 5}
+                                                    textAnchor="middle"
+                                                    fill={currentState === state.id ? '#ffffff' : '#1f2937'}
+                                                    fontSize="14"
+                                                    fontWeight="600"
+                                                    className="select-none"
+                                                >
+                                                    {state.name}
+                                                </text>
+                                            </g>
+                                        ))}
+                                    </svg>
+
+                                    {/* Trigger Controls */}
+                                    {availableTriggers.length > 0 && (
+                                        <div className="mt-4 p-4 bg-blue-50 rounded-lg">
+                                            <h3 className="text-sm font-semibold text-gray-700 mb-2">Available Transitions:</h3>
+                                            <div className="flex flex-wrap gap-2">
+                                                {availableTriggers.map(trigger => (
+                                                    <button
+                                                        key={trigger}
+                                                        onClick={() => triggerTransition(trigger)}
+                                                        className="px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-colors font-medium"
+                                                    >
+                                                        {trigger}()
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+
+                            {/* Controls Panel */}
+                            <div className="space-y-6">
+                                {/* Add State */}
+                                <div className="bg-white rounded-lg shadow-lg p-6">
+                                    <h2 className="text-xl font-bold text-gray-900 mb-4">Add State</h2>
+                                    <div className="space-y-3">
+                                        <input
+                                            type="text"
+                                            value={newStateName}
+                                            onChange={(e) => setNewStateName(e.target.value)}
+                                            placeholder="State name"
+                                            className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                                            onKeyPress={(e) => e.key === 'Enter' && addState()}
+                                        />
+                                        <button
+                                            onClick={addState}
+                                            className="w-full px-4 py-2 bg-green-500 text-white rounded-lg hover:bg-green-600 transition-colors font-medium"
+                                        >
+                                            Add State
+                                        </button>
+                                    </div>
+                                </div>
+
+                                {/* Add Transition */}
+                                <div className="bg-white rounded-lg shadow-lg p-6">
+                                    <h2 className="text-xl font-bold text-gray-900 mb-4">Add Transition</h2>
+                                    <div className="space-y-3">
+                                        <input
+                                            type="text"
+                                            value={newTrigger}
+                                            onChange={(e) => setNewTrigger(e.target.value)}
+                                            placeholder="Trigger name"
+                                            className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                                        />
+                                        <select
+                                            value={newSource}
+                                            onChange={(e) => setNewSource(e.target.value)}
+                                            className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                                        >
+                                            <option value="">Source state</option>
+                                            {states.map(s => (
+                                                <option key={s.id} value={s.id}>{s.name}</option>
+                                            ))}
+                                        </select>
+                                        <select
+                                            value={newDest}
+                                            onChange={(e) => setNewDest(e.target.value)}
+                                            className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                                        >
+                                            <option value="">Destination state</option>
+                                            {states.map(s => (
+                                                <option key={s.id} value={s.id}>{s.name}</option>
+                                            ))}
+                                        </select>
+                                        <button
+                                            onClick={addTransition}
+                                            className="w-full px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-colors font-medium"
+                                        >
+                                            Add Transition
+                                        </button>
+                                    </div>
+                                </div>
+
+                                {/* States List */}
+                                <div className="bg-white rounded-lg shadow-lg p-6">
+                                    <h2 className="text-xl font-bold text-gray-900 mb-4">States</h2>
+                                    <div className="space-y-2 max-h-64 overflow-y-auto">
+                                        {states.map(state => (
+                                            <div
+                                                key={state.id}
+                                                className={`p-3 rounded-lg border-2 ${
+                                                    selectedState === state.id ? 'border-blue-500 bg-blue-50' : 'border-gray-200'
+                                                }`}
+                                            >
+                                                <div className="flex justify-between items-center">
+                                                    <div>
+                                                        <span className="font-semibold text-gray-900">{state.name}</span>
+                                                        {state.isInitial && (
+                                                            <span className="ml-2 text-xs px-2 py-1 bg-green-100 text-green-800 rounded">Initial</span>
+                                                        )}
+                                                    </div>
+                                                    <div className="flex gap-1">
+                                                        {!state.isInitial && (
+                                                            <button
+                                                                onClick={() => setInitialState(state.id)}
+                                                                className="px-2 py-1 text-xs bg-green-500 text-white rounded hover:bg-green-600"
+                                                                title="Set as initial"
+                                                            >
+                                                                ⭐
+                                                            </button>
+                                                        )}
+                                                        <button
+                                                            onClick={() => deleteState(state.id)}
+                                                            className="px-2 py-1 text-xs bg-red-500 text-white rounded hover:bg-red-600"
+                                                        >
+                                                            ×
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+
+                                {/* Transitions List */}
+                                <div className="bg-white rounded-lg shadow-lg p-6">
+                                    <h2 className="text-xl font-bold text-gray-900 mb-4">Transitions</h2>
+                                    <div className="space-y-2 max-h-64 overflow-y-auto">
+                                        {transitions.map(t => (
+                                            <div
+                                                key={t.id}
+                                                className="p-3 rounded-lg border-2 border-gray-200"
+                                            >
+                                                <div className="flex justify-between items-start">
+                                                    <div className="text-sm">
+                                                        <div className="font-semibold text-gray-900">{t.trigger}()</div>
+                                                        <div className="text-gray-600">{t.source} → {t.dest}</div>
+                                                    </div>
+                                                    <button
+                                                        onClick={() => deleteTransition(t.id)}
+                                                        className="px-2 py-1 text-xs bg-red-500 text-white rounded hover:bg-red-600"
+                                                    >
+                                                        ×
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Code Generation */}
+                        <div className="mt-6 bg-white rounded-lg shadow-lg p-6">
+                            <div className="flex justify-between items-center mb-4">
+                                <h2 className="text-xl font-bold text-gray-900">Generate Python Code</h2>
+                                <button
+                                    onClick={() => setShowCode(!showCode)}
+                                    className="px-4 py-2 bg-purple-500 text-white rounded-lg hover:bg-purple-600 transition-colors font-medium"
+                                >
+                                    {showCode ? 'Hide Code' : 'Show Code'}
+                                </button>
+                            </div>
+                            
+                            {showCode && (
+                                <>
+                                    <div className="grid grid-cols-2 gap-4 mb-4">
+                                        <div>
+                                            <label className="block text-sm font-medium text-gray-700 mb-2">Model Class Name</label>
+                                            <input
+                                                type="text"
+                                                value={modelName}
+                                                onChange={(e) => setModelName(e.target.value)}
+                                                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                                            />
+                                        </div>
+                                    </div>
+                                    <pre className="bg-gray-900 text-gray-100 p-4 rounded-lg overflow-x-auto text-sm">
+                                        <code>{generatePythonCode()}</code>
+                                    </pre>
+                                    <button
+                                        onClick={() => {
+                                            navigator.clipboard.writeText(generatePythonCode());
+                                            alert('Code copied to clipboard!');
+                                        }}
+                                        className="mt-4 px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-colors font-medium"
+                                    >
+                                        Copy to Clipboard
+                                    </button>
+                                </>
+                            )}
+                        </div>
+
+                        {/* Legend */}
+                        <div className="mt-6 bg-white rounded-lg shadow-lg p-6">
+                            <h2 className="text-xl font-bold text-gray-900 mb-4">How to Use</h2>
+                            <ul className="space-y-2 text-gray-700">
+                                <li><strong>Add States:</strong> Enter a name and click "Add State"</li>
+                                <li><strong>Set Initial State:</strong> Click the ⭐ button on a state</li>
+                                <li><strong>Add Transitions:</strong> Specify trigger, source, and destination</li>
+                                <li><strong>Move States:</strong> Drag states around the canvas to arrange them</li>
+                                <li><strong>Test Transitions:</strong> Click the trigger buttons to change states</li>
+                                <li><strong>Generate Code:</strong> Click "Show Code" to export Python code</li>
+                                <li><strong>Visual Cues:</strong> Blue = current state, Green border = initial state, Blue arrows = available transitions</li>
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        ReactDOM.render(<StateMachineBuilder />, document.getElementById('root'));
+    </script>
+</body>
+</html>
